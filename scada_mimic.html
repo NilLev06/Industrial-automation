@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Conveyor sorting line — SCADA mimic panel</title>
+<style>
+  :root {
+    --bg: #0b0e0d;
+    --panel: #121715;
+    --panel-2: #171d1a;
+    --line: #263029;
+    --text: #e8ede9;
+    --muted: #7c8a80;
+    --accent: #3ecf8e;
+    --accent-dim: #1c4a37;
+    --warn: #e0a63a;
+    --warn-dim: #4a3a17;
+    --danger: #e05c4a;
+    --danger-dim: #4a231c;
+    --belt: #1e2521;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: "SF Mono", "JetBrains Mono", "Courier New", monospace;
+    padding: 32px 24px;
+    min-height: 100vh;
+  }
+  .wrap { max-width: 760px; margin: 0 auto; }
+  .header {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    margin-bottom: 24px;
+    border-bottom: 1px solid var(--line);
+    padding-bottom: 16px;
+  }
+  .title { font-size: 14px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+  .title b { color: var(--text); }
+  .clock { font-size: 12px; color: var(--muted); }
+
+  .stateRow { display: flex; align-items: center; gap: 16px; margin-bottom: 24px; }
+  .stateBadge {
+    font-size: 13px;
+    letter-spacing: 0.05em;
+    padding: 8px 16px;
+    border: 1px solid var(--accent-dim);
+    background: rgba(62,207,142,0.08);
+    color: var(--accent);
+    border-radius: 3px;
+  }
+  .estop {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .lamp { width: 10px; height: 10px; border-radius: 50%; background: var(--line); transition: background 0.15s; }
+  .lamp.on { background: var(--danger); box-shadow: 0 0 8px var(--danger); }
+
+  .stage {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    padding: 32px 24px 24px;
+    margin-bottom: 20px;
+  }
+
+  .metrics { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 1px; background: var(--line); border-radius: 4px; overflow: hidden; margin-bottom: 24px; }
+  .metric { background: var(--panel); padding: 16px; text-align: center; }
+  .metric .lbl { font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin-bottom: 6px; }
+  .metric .val { font-size: 26px; color: var(--text); }
+  .metric.defect .val { color: var(--danger); }
+  .metric.good .val { color: var(--accent); }
+
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+  .controls.secondary { margin-bottom: 0; }
+  button {
+    font-family: inherit;
+    font-size: 12px;
+    letter-spacing: 0.02em;
+    background: var(--panel-2);
+    color: var(--text);
+    border: 1px solid var(--line);
+    border-radius: 3px;
+    padding: 10px 14px;
+    cursor: pointer;
+    transition: border-color 0.15s, background 0.15s;
+  }
+  button:hover { border-color: var(--accent-dim); background: #1a2320; }
+  button:active { transform: scale(0.98); }
+  button.danger:hover { border-color: var(--danger); }
+
+  .footer { margin-top: 24px; font-size: 11px; color: var(--muted); line-height: 1.6; border-top: 1px solid var(--line); padding-top: 16px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <div class="header">
+  </div>
+
+  <div class="stateRow">
+    <div class="stateBadge" id="stateBadge">IDLE</div>
+    <div class="estop"><span class="lamp" id="estopLamp"></span></div>
+  </div>
+
+  <div class="stage">
+    <svg viewBox="0 0 640 150" style="width:100%; height:auto; display:block;">
+      <rect x="10" y="85" width="620" height="26" rx="3" fill="var(--belt)" stroke="#2a352e" stroke-width="1"></rect>
+      <line x1="10" y1="98" x2="630" y2="98" stroke="#2a352e" stroke-width="1" stroke-dasharray="4 6"></line>
+
+      <circle cx="150" cy="72" r="6" id="dotPart" fill="#2a352e"></circle>
+
+      <circle cx="340" cy="72" r="6" id="dotDefect" fill="#2a352e"></circle>
+
+      <rect x="480" y="60" width="14" height="30" rx="2" id="ejector" fill="#2a352e"></rect>
+
+      <rect id="part" x="40" y="80" width="22" height="22" rx="3" fill="var(--accent)"></rect>
+    </svg>
+  </div>
+
+  <div class="metrics">
+    <div class="metric"><div class="lbl">Total</div><div class="val" id="totalOut">0</div></div>
+    <div class="metric good"><div class="lbl">Good</div><div class="val" id="goodOut">0</div></div>
+    <div class="metric defect"><div class="lbl">Defect</div><div class="val" id="defectOut">0</div></div>
+  </div>
+
+  <div class="controls">
+    <button id="btnStart">Start</button>
+    <button id="btnStop">Stop</button>
+    <button id="btnEstop" class="danger">Trigger E-Stop</button>
+    <button id="btnReset" class="danger">Reset E-Stop</button>
+  </div>
+  <div class="controls secondary">
+    <button id="btnPart">Pass part</button>
+    <button id="btnDefect">Pass defective part</button>
+  </div>
+
+
+
+<script>
+(function(){
+  var state = "ST_IDLE";
+  var total = 0, good = 0, defect = 0;
+  var ejecting = false;
+  var estop = false;
+  var travelTimer = null, ejectTimer = null;
+
+  var stateBadge = document.getElementById("stateBadge");
+  var estopLamp = document.getElementById("estopLamp");
+  var ejector = document.getElementById("ejector");
+  var part = document.getElementById("part");
+  var dotPart = document.getElementById("dotPart");
+  var dotDefect = document.getElementById("dotDefect");
+
+  var stateStyle = {
+    ST_IDLE:          {c:"#7c8a80", bg:"rgba(124,138,128,0.08)", bd:"#3a453d"},
+    ST_RUNNING:       {c:"#3ecf8e", bg:"rgba(62,207,142,0.08)", bd:"#1c4a37"},
+    ST_WAIT_TO_EJECT: {c:"#e0a63a", bg:"rgba(224,166,58,0.08)", bd:"#4a3a17"},
+    ST_EJECTING:      {c:"#e0a63a", bg:"rgba(224,166,58,0.08)", bd:"#4a3a17"},
+    ST_STOPPED:       {c:"#e05c4a", bg:"rgba(224,92,74,0.08)", bd:"#4a231c"}
+  };
+
+  function render(){
+    stateBadge.textContent = state.replace("ST_","");
+    var s = stateStyle[state];
+    stateBadge.style.color = s.c;
+    stateBadge.style.background = s.bg;
+    stateBadge.style.borderColor = s.bd;
+
+    document.getElementById("totalOut").textContent = total;
+    document.getElementById("goodOut").textContent = good;
+    document.getElementById("defectOut").textContent = defect;
+
+    ejector.setAttribute("fill", ejecting ? "#e05c4a" : "#2a352e");
+    estopLamp.classList.toggle("on", estop);
+  }
+
+  function flash(dot){
+    dot.setAttribute("fill", "#3ecf8e");
+    setTimeout(function(){ dot.setAttribute("fill", "#2a352e"); }, 250);
+  }
+
+  function moveX(el, from, to, ms, cb){
+    var start = null;
+    function step(ts){
+      if(!start) start = ts;
+      var p = Math.min(1, (ts-start)/ms);
+      el.setAttribute("x", (from + (to-from)*p).toFixed(1));
+      if(p < 1) requestAnimationFrame(step);
+      else if(cb) cb();
+    }
+    requestAnimationFrame(step);
+  }
+
+  function passPart(isDefect){
+    if(state !== "ST_RUNNING" || estop) return;
+    total++;
+    render();
+    flash(dotPart);
+
+    part.setAttribute("fill", isDefect ? "#e05c4a" : "#3ecf8e");
+    part.setAttribute("x", "40");
+    part.style.opacity = "1";
+
+    moveX(part, 40, 328, 900, function(){
+      flash(dotDefect);
+      if(isDefect){
+        defect++;
+        render();
+        state = "ST_WAIT_TO_EJECT";
+        render();
+        moveX(part, 328, 470, 500, function(){
+          state = "ST_EJECTING";
+          ejecting = true;
+          render();
+          ejectTimer = setTimeout(function(){
+            ejecting = false;
+            part.style.opacity = "0";
+            state = estop ? "ST_STOPPED" : "ST_RUNNING";
+            render();
+            setTimeout(function(){ part.style.opacity = "1"; }, 200);
+          }, 800);
+        });
+      } else {
+        good++;
+        render();
+        moveX(part, 328, 615, 700, function(){
+          part.style.opacity = "0";
+          setTimeout(function(){ part.style.opacity = "1"; }, 300);
+        });
+      }
+    });
+  }
+
+  document.getElementById("btnStart").addEventListener("click", function(){
+    if(estop) return;
+    state = "ST_RUNNING";
+    render();
+  });
+  document.getElementById("btnStop").addEventListener("click", function(){
+    if(state === "ST_RUNNING") state = "ST_IDLE";
+    render();
+  });
+  document.getElementById("btnEstop").addEventListener("click", function(){
+    estop = true;
+    state = "ST_STOPPED";
+    ejecting = false;
+    clearTimeout(travelTimer);
+    clearTimeout(ejectTimer);
+    render();
+  });
+  document.getElementById("btnReset").addEventListener("click", function(){
+    estop = false;
+    state = "ST_IDLE";
+    render();
+  });
+  document.getElementById("btnPart").addEventListener("click", function(){ passPart(false); });
+  document.getElementById("btnDefect").addEventListener("click", function(){ passPart(true); });
+
+  function tickClock(){
+    var d = new Date();
+    var hh = String(d.getHours()).padStart(2,"0");
+    var mm = String(d.getMinutes()).padStart(2,"0");
+    var ss = String(d.getSeconds()).padStart(2,"0");
+    document.getElementById("clock").textContent = hh+":"+mm+":"+ss;
+  }
+  tickClock();
+  setInterval(tickClock, 1000);
+
+  render();
+})();
+</script>
+</body>
+</html>
